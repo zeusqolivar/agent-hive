@@ -17,9 +17,13 @@ use tokio::sync::oneshot;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-/// No console window for the helper: it is a background program.
+/// No console for the helper at all: it is a background program, and on a machine whose default terminal is
+/// Windows Terminal a console-subsystem child shows up as a window with a tab in it. `CREATE_NO_WINDOW` alone
+/// still leaves a console host attached, so the spawn is detached as well — the pipes are what it talks to.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LOG_LIMIT: u64 = 1024 * 1024;
@@ -84,7 +88,7 @@ impl Helper {
             .stderr(Stdio::piped())
             .env("PATH", child_path(&exe));
         #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
         let mut child = command
             .spawn()
             .map_err(|error| format!("couldn't start {}: {error}", exe.display()))?;
