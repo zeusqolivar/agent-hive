@@ -47,7 +47,7 @@ public struct UsageGlance: Sendable, Equatable, Identifiable {
         self.action = action
     }
 
-    static let plans: Set<String> = ["claude", "codex", "antigravity"]
+    static let plans: Set<String> = ["claude", "codex", "grokbot", "antigravity"]
 
     /// Plan sources always appear; API-key services appear once they have a key. With no keys at all, one
     /// "API keys" row offers to add them.
@@ -73,6 +73,7 @@ public struct UsageGlance: Sendable, Equatable, Identifiable {
             case "unavailable":
                 row.body = .note(id == "antigravity" ? "Doesn't share its limits"
                                  : id == "claude" ? "Waiting for a terminal session"
+                                 : id == "grokbot" ? "No usage saved yet"
                                  : isPlan ? "No sessions yet" : "Not checked yet")
             default:
                 if let windows = card["windows"]?.array, !windows.isEmpty {

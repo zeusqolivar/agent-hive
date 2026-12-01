@@ -42,6 +42,8 @@ public struct HivePaths: Sendable {
     public var cursorMCP: URL
     /// OpenClaw's folder, whose top-level JSON files may list MCP servers.
     public var openclawFolder: URL
+    /// Grok Bot's saved client state. Only the weekly-usage cache in here is read.
+    public var grokBotPersistence: URL
 
     public init(home: URL, uid: Int) {
         self.home = home
@@ -76,6 +78,8 @@ public struct HivePaths: Sendable {
         codexConfig = home.appending(path: ".codex/config.toml", directoryHint: .notDirectory)
         cursorMCP = home.appending(path: ".cursor/mcp.json", directoryHint: .notDirectory)
         openclawFolder = home.appending(path: ".openclaw", directoryHint: .isDirectory)
+        grokBotPersistence = home.appending(path: "Library/Application Support/Grok Bot/sand-client-persistence",
+                                            directoryHint: .isDirectory)
     }
 
     /// The opt-in status line script and what it saves.

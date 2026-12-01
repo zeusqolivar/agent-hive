@@ -39,16 +39,18 @@ import Testing
         let cards: JSON = ["cards": .array([
             Self.card("claude", "Claude plan", "not-set-up"),
             Self.card("codex", "Codex plan", "unavailable", message: "No Codex session has reported limits yet."),
+            Self.card("grokbot", "Grok Bot plan", "unavailable", message: "Grok Bot hasn't saved plan usage on this Mac yet."),
             Self.card("antigravity", "Antigravity", "unavailable", message: "Antigravity doesn't share its limits on this Mac."),
             Self.card("deepseek", "DeepSeek", "not-set-up"),
             Self.card("openai", "OpenAI", "not-set-up"),
         ])]
         let rows = UsageGlance.from(cards)
-        #expect(rows.map(\.id) == ["claude", "codex", "antigravity", "keys"])
+        #expect(rows.map(\.id) == ["claude", "codex", "grokbot", "antigravity", "keys"])
         #expect(rows[0].action == .setUpClaude)
         #expect(rows[1].body == .note("No sessions yet"))
-        #expect(rows[2].body == .note("Doesn't share its limits"))
-        #expect(rows[3].action == .addKeys)
+        #expect(rows[2].body == .note("No usage saved yet"))
+        #expect(rows[3].body == .note("Doesn't share its limits"))
+        #expect(rows[4].action == .addKeys)
     }
 
     @Test func numbersWhenThereAreSome() {

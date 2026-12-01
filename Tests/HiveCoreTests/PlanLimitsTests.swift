@@ -173,6 +173,74 @@ func tempHome() throws -> URL {
     }
 }
 
+@Suite struct GrokBotLimitsTests {
+    static let key = "sand.client.slice.account.example.weekly-usage.cache"
+    static let filename = "onqw4zbomnwgszlooqxhg3djmnss4yldmnxxk3tufzsxqylnobwgkltxmvsww3dzfv2xgylhmuxggyldnbsq.blob"
+
+    static func paths() throws -> HivePaths { HivePaths(home: try tempHome(), uid: 501) }
+
+    static func write(_ paths: HivePaths, name: String, _ json: String) throws {
+        try FileManager.default.createDirectory(at: paths.grokBotPersistence, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: paths.grokBotPersistence.appending(path: name))
+    }
+
+    static func cache(readAtMs: Int, percent: Double, resetMs: Int?) -> String {
+        let reset = resetMs.map(String.init) ?? "null"
+        return """
+        {"schemaVersion":3,"value":{"kind":"present","selectedTeamId":null,"reading":{"usage":{"percentUsed":\(percent),"nextResetMs":\(reset),"notCopied":"secret-token-value"},"readAtMs":\(readAtMs)}}}
+        """
+    }
+
+    @Test func filenameRoundTrip() {
+        #expect(GrokBotLimits.persistenceFilename(forKey: Self.key) == Self.filename)
+        #expect(GrokBotLimits.persistenceKey(filename: Self.filename) == Self.key)
+        #expect(GrokBotLimits.persistenceKey(filename: "notes.txt") == nil)
+    }
+
+    @Test func nothingSaved() throws {
+        let card = GrokBotLimits.read(paths: try Self.paths(), now: ProvidersTests.now)
+        #expect(card["id"] == "grokbot")
+        #expect(card["state"] == "unavailable")
+        #expect(card["windows"] == nil)
+    }
+
+    @Test func weeklyWindowFromTheCache() throws {
+        let paths = try Self.paths()
+        let readAt = 1_700_000_000_000
+        let reset = 1_700_604_800_000
+        try Self.write(paths, name: Self.filename, Self.cache(readAtMs: readAt, percent: 37.5, resetMs: reset))
+        // A journal blob sitting beside the cache must not be opened or copied into the card.
+        try Self.write(paths, name: "other.blob", #"{"secret-token-value":true,"percentUsed":99}"#)
+        let card = GrokBotLimits.read(paths: paths, now: Date(timeIntervalSince1970: 1_700_000_600))
+        #expect(card["state"] == "ok")
+        #expect(card["updatedAt"] == .int(1_700_000_000))
+        #expect(card["windows"] == [
+            ["label": "Weekly", "usedPercent": 37.5, "resetsAt": .int(1_700_604_800)],
+        ])
+        #expect(!card.serializedString.contains("secret-token-value"))
+    }
+
+    @Test func newestAccountWins() throws {
+        let paths = try Self.paths()
+        let older = GrokBotLimits.persistenceFilename(forKey: "sand.client.slice.account.older.weekly-usage.cache")
+        let newer = GrokBotLimits.persistenceFilename(forKey: "sand.client.slice.account.newer.weekly-usage.cache")
+        try Self.write(paths, name: older, Self.cache(readAtMs: 1_700_000_000_000, percent: 10, resetMs: 1_700_604_800_000))
+        try Self.write(paths, name: newer, Self.cache(readAtMs: 1_700_000_500_000, percent: 64, resetMs: 1_700_604_800_000))
+        let card = GrokBotLimits.read(paths: paths, now: Date(timeIntervalSince1970: 1_700_000_600))
+        #expect(card["windows"]?.array?.first?["usedPercent"] == .double(64))
+        #expect(card["state"] == "ok")
+    }
+
+    @Test func oldReadingIsStaleAndAPassedResetDropsTheWindow() throws {
+        let paths = try Self.paths()
+        let now = Date(timeIntervalSince1970: 1_700_030_000)
+        try Self.write(paths, name: Self.filename, Self.cache(readAtMs: 1_700_000_000_000, percent: 80, resetMs: 1_700_010_000_000))
+        let card = GrokBotLimits.read(paths: paths, now: now)
+        #expect(card["state"] == "stale")
+        #expect(card["windows"] == .array([]))
+    }
+}
+
 @Suite struct StatusLineInstallerTests {
     static func setup(_ settings: String?) throws -> (HivePaths, StatusLineInstaller) {
         let paths = HivePaths(home: try tempHome(), uid: 501)

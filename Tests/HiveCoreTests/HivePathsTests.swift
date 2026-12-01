@@ -22,6 +22,7 @@ import Testing
         #expect(paths.isCodex(URL(filePath: "/tmp/h/.codex/sessions/2026/11/24/rollout-x.jsonl")))
         #expect(!paths.isCodex(URL(filePath: "/tmp/h/.codex/sessions-old/rollout-x.jsonl")))
         #expect(paths.openclawDB.path == "/tmp/h/.openclaw/state/openclaw.sqlite")
+        #expect(paths.grokBotPersistence.path == "/tmp/h/Library/Application Support/Grok Bot/sand-client-persistence")
     }
 
     @Test func connectorConfigs() {

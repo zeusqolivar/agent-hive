@@ -190,7 +190,7 @@ final class Clock: @unchecked Sendable {
     @Test func planCardsComeFirst() async throws {
         let (service, _) = try Self.make(UsageProviders.all, keys: [:])
         let ids = await service.cards()["cards"]?.array?.compactMap { $0["id"]?.string }
-        #expect(ids == ["claude", "codex", "antigravity", "deepseek", "openrouter", "openai", "anthropic"])
+        #expect(ids == ["claude", "codex", "grokbot", "antigravity", "deepseek", "openrouter", "openai", "anthropic"])
     }
 
     @Test func summaryLine() async throws {

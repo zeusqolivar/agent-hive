@@ -53,6 +53,9 @@ enum PanelSnapshot {
                 .init(label: "5-hour", used: 12, resetsAt: now.addingTimeInterval(4 * 3600)),
                 .init(label: "Weekly", used: 93, resetsAt: now.addingTimeInterval(86400)),
             ])),
+            UsageGlance(id: "grokbot", title: "Grok Bot plan", body: .meters([
+                .init(label: "Weekly", used: 22, resetsAt: now.addingTimeInterval(4 * 86400)),
+            ])),
             UsageGlance(id: "antigravity", title: "Antigravity", body: .note("Doesn't share its limits")),
             UsageGlance(id: "deepseek", title: "DeepSeek", body: .amount("$4.12", caption: "Balance · $0.38 spent today")),
             UsageGlance(id: "openai", title: "OpenAI", body: .amount("$1.50", caption: "Spent today · $9.25 this week")),

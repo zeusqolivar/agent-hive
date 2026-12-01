@@ -27,7 +27,7 @@ unless you add an API key for a usage service, which it sends only to that servi
 | **Classroom** | The same sessions as robots in a classroom, placed by what they're really doing. A straight, front-facing room by default, or an angled one you can turn; zoom and pan either. Click a robot for its details. An editor lets you arrange desks, furniture and decorations on a tile grid, and saves as you go. |
 | **Terminal** | A read-only, live feed of a session: commands and their output, file edits, tool calls, messages, and thinking where Claude Code saved its text. |
 | **Activity** | What all your agents have said recently, newest first. |
-| **Usage** | **Limits and spending**: your Claude plan's 5-hour and weekly windows (with the opt-in status line below), Codex's plan windows, and the balance and spending of the API keys you add. Then tokens written per day, project, model and session, for the last 7 days. |
+| **Usage** | **Limits and spending**: your Claude plan's 5-hour and weekly windows (with the opt-in status line below), Codex's plan windows, Grok Bot's weekly plan window, and the balance and spending of the API keys you add. Then tokens written per day, project, model and session, for the last 7 days. |
 | **Skills** | Every installed skill and plugin with its version, with **Check for updates** and **Update** for Claude Code plugins. |
 | **Connectors** | Each agent's MCP connectors (Claude Code, the Claude app, Antigravity, Codex, Cursor, OpenClaw): name, local or web, where it's set up, and the server's host name. Commands, settings, addresses and keys aren't shown. |
 | **System** | Other agent apps that are running, OpenClaw tasks and schedules, and what is keeping your Mac busy. |
@@ -53,6 +53,7 @@ battery still sleeps.
   update only while you use Claude Code in a terminal; the Claude app doesn't run status lines. **Remove** puts
   your previous status line back exactly.
 - **Codex plan:** read from the newest session log in `~/.codex/sessions`.
+- **Grok Bot plan:** read from the weekly usage cache Grok Bot saves for each signed-in account. Only that cache is opened. The figures update when Grok Bot itself checks usage.
 - **Antigravity** doesn't record its limits on your Mac, so its card says so.
 - **API keys:** add a key in Settings > Usage services for DeepSeek or OpenRouter (balance and spending) or an
   Admin key for OpenAI or Anthropic (daily costs). Keys are stored in your Keychain (service
@@ -117,6 +118,7 @@ open "build/Agent Hive.app"
 | OpenClaw | `~/.openclaw/state/openclaw.sqlite` (read-only) |
 | Connectors | `~/.claude.json` (`mcpServers` and each project's), `.mcp.json` in installed and synced plugins under `~/.claude/plugins`, `~/Library/Application Support/Claude/claude_desktop_config.json`, `~/.gemini/antigravity/mcp_config.json`, `~/.gemini/antigravity-ide/mcp_config.json`, `~/.gemini/config/mcp_config.json`, `~/.codex/config.toml`, `~/.cursor/mcp.json`, `~/.openclaw/*.json`. Only names, types, scopes and host names leave the reader. |
 | Codex plan limits | The latest `rate_limits` in the newest `~/.codex/sessions/**/rollout-*.jsonl` |
+| Grok Bot plan limits | The `weekly-usage.cache` blob in `~/Library/Application Support/Grok Bot/sand-client-persistence` (the file name is the base32 of `sand.client.slice.account.<account>.weekly-usage.cache`). Other files in that folder are never opened. |
 | Its own files | `~/Library/Application Support/Agent Hive/`: `classroom.json` (your classroom layout), and only if you use them, `statusline.sh`, `statusline-previous.json` and `claude-limits.json` (the Claude status line) and `usage-history.json` (balances and times for the spending estimate) |
 | Claude settings | `~/.claude/settings.json`, changed only when you click **Set up** or **Remove** for the Claude status line, and only its `statusLine` |
 | API keys | Your Keychain, only the items Agent Hive saved |

@@ -36,6 +36,114 @@ public enum PlanCards {
     }
 }
 
+/// Grok Bot's included-plan window, from the weekly usage cache it writes for each signed-in account.
+///
+/// Grok Bot stores client state as one JSON blob per key under
+/// `~/Library/Application Support/Grok Bot/sand-client-persistence`. The file name is the unpadded base32
+/// (alphabet `a-z2-7`) of the key. The usage key is
+/// `sand.client.slice.account.<account>.weekly-usage.cache` (checked against Grok Bot 1.4.0). Only files
+/// whose decoded name is that key are opened; the other blobs are left alone. A present reading looks like
+/// `{"schemaVersion":3,"value":{"kind":"present","reading":{"usage":{"percentUsed":0-100,"nextResetMs":ms|null},
+/// "readAtMs":ms}}}`. `percentUsed` is already a percentage, and `nextResetMs` is the plan window's reset.
+public enum GrokBotLimits {
+    static let keyPrefix = "sand.client.slice.account."
+    static let keySuffix = ".weekly-usage.cache"
+    static let maxBytes = 64 * 1024
+    static let alphabet = Array("abcdefghijklmnopqrstuvwxyz234567")
+
+    struct Reading {
+        var used: JSON
+        var resetMs: Double?
+        var readAtMs: Double
+    }
+
+    public static func read(paths: HivePaths, now: Date) -> JSON {
+        guard let reading = latest(in: paths.grokBotPersistence) else {
+            return PlanCards.card(id: "grokbot", title: "Grok Bot plan", kind: "plan", state: "unavailable",
+                                  message: "Grok Bot hasn't saved plan usage on this Mac yet.")
+        }
+        let resets = reading.resetMs.map { Int($0 / 1000) }
+        let updated = Int(reading.readAtMs / 1000)
+        let windows = [(PlanCards.window("Weekly", used: reading.used, resetsAt: resets), resets)]
+        let (live, stale) = PlanCards.current(windows, updatedAt: updated, now: now)
+        return PlanCards.card(id: "grokbot", title: "Grok Bot plan", kind: "plan", state: stale ? "stale" : "ok",
+                              windows: live, updatedAt: updated,
+                              message: stale ? "From the last plan usage Grok Bot saved." : nil)
+    }
+
+    /// The newest present reading. File names are decoded first, so unrelated blobs are never opened.
+    static func latest(in folder: URL) -> Reading? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return nil }
+        var best: Reading?
+        for name in names {
+            guard let key = persistenceKey(filename: name),
+                  key.hasPrefix(keyPrefix), key.hasSuffix(keySuffix) else { continue }
+            let url = folder.appending(path: name, directoryHint: .notDirectory)
+            guard let reading = readBlob(url), best == nil || reading.readAtMs > best!.readAtMs else { continue }
+            best = reading
+        }
+        return best
+    }
+
+    static func readBlob(_ url: URL) -> Reading? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        guard size > 0, size <= UInt64(maxBytes) else { return nil }
+        try? handle.seek(toOffset: 0)
+        guard let data = try? handle.readToEnd(),
+              let saved = try? JSON.parse(data),
+              saved["value"]?["kind"] == "present",
+              let usage = saved["value"]?["reading"]?["usage"],
+              let used = usage["percentUsed"], let percent = used.number, percent >= 0, percent.isFinite,
+              let readAt = saved["value"]?["reading"]?["readAtMs"]?.number, readAt.isFinite else { return nil }
+        let reset = usage["nextResetMs"]
+        let resetMs: Double? = (reset == nil || reset?.isNull == true) ? nil : reset?.number
+        guard resetMs == nil || resetMs?.isFinite == true else { return nil }
+        return Reading(used: used, resetMs: resetMs, readAtMs: readAt)
+    }
+
+    /// The key Grok Bot encoded into a `.blob` file name, or nil when the name isn't that encoding.
+    static func persistenceKey(filename: String) -> String? {
+        guard filename.hasSuffix(".blob") else { return nil }
+        let body = filename.dropLast(".blob".count)
+        guard !body.isEmpty else { return nil }
+        var acc = 0
+        var bits = 0
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(body.count * 5 / 8)
+        for character in body {
+            guard let index = alphabet.firstIndex(of: character) else { return nil }
+            acc = (acc << 5) | index
+            bits += 5
+            if bits >= 8 {
+                bits -= 8
+                bytes.append(UInt8((acc >> bits) & 0xff))
+                acc &= bits > 0 ? (1 << bits) - 1 : 0
+            }
+        }
+        return String(bytes: bytes, encoding: .utf8)
+    }
+
+    /// The `.blob` name Grok Bot would give `key`. Tests use it to write a fixture the reader can find.
+    static func persistenceFilename(forKey key: String) -> String {
+        var acc = 0
+        var bits = 0
+        var name = ""
+        for byte in key.utf8 {
+            acc = (acc << 8) | Int(byte)
+            bits += 8
+            while bits >= 5 {
+                bits -= 5
+                name.append(alphabet[(acc >> bits) & 31])
+            }
+            acc &= bits > 0 ? (1 << bits) - 1 : 0
+        }
+        if bits > 0 { name.append(alphabet[(acc << (5 - bits)) & 31]) }
+        return name + ".blob"
+    }
+}
+
 /// The Claude plan's 5-hour and weekly windows, saved by the opt-in status line script.
 public enum ClaudeLimits {
     static let labels = [("five_hour", "5-hour"), ("seven_day", "Weekly"), ("spend_limit", "Spend limit")]

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Checks the usage services that have a saved key and builds the `/api/limits` cards, with the plan cards
-/// (Claude, Codex, Antigravity) first.
+/// (Claude, Codex, Grok Bot, Antigravity) first.
 ///
 /// - Automatic checks every 15 minutes and when the Usage tab opens; Refresh checks right away.
 /// - One request at a time per service. An automatic check skips a service checked in the last minute, and
@@ -147,7 +147,8 @@ public actor LimitsService {
     /// `{cards: [...], apiKeys: true}`.
     public func cards() -> JSON {
         let t = now()
-        var cards = [ClaudeLimits.read(paths: paths, now: t), CodexLimits.read(paths: paths, now: t), PlanCards.antigravity()]
+        var cards = [ClaudeLimits.read(paths: paths, now: t), CodexLimits.read(paths: paths, now: t),
+                     GrokBotLimits.read(paths: paths, now: t), PlanCards.antigravity()]
         for provider in providers { cards.append(card(provider, now: t)) }
         return ["cards": .array(cards), "apiKeys": true]
     }
@@ -191,12 +192,15 @@ public actor LimitsService {
 
     // MARK: - Menu bar
 
-    /// One line for the menu bar: the Claude weekly window and the lowest balance, when known.
+    /// One line for the menu bar: the Claude and Grok Bot weekly windows, and the lowest balance, when known.
     public func summary() -> String? {
         var parts: [String] = []
-        let claude = ClaudeLimits.read(paths: paths, now: now())
-        if let weekly = claude["windows"]?.array?.first(where: { $0["label"] == "Weekly" })?["usedPercent"]?.number {
-            parts.append("Claude weekly \(Int(weekly.rounded()))%")
+        let t = now()
+        for (card, name) in [(ClaudeLimits.read(paths: paths, now: t), "Claude"),
+                             (GrokBotLimits.read(paths: paths, now: t), "Grok Bot")] {
+            if let weekly = card["windows"]?.array?.first(where: { $0["label"] == "Weekly" })?["usedPercent"]?.number {
+                parts.append("\(name) weekly \(Int(weekly.rounded()))%")
+            }
         }
         var lowest: (title: String, amount: Double, currency: String)?
         for provider in providers {
