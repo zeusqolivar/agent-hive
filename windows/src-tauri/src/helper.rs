@@ -17,9 +17,11 @@ use tokio::sync::oneshot;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-/// No console window for the helper: it is a background program.
+/// A console with no window. hive-core runs console programs of its own (`claude auth status` every minute), and
+/// they inherit this hidden console. Don't add `DETACHED_PROCESS`: Windows then ignores `CREATE_NO_WINDOW`, the
+/// helper has no console to pass on, and every program it runs opens a terminal window.
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LOG_LIMIT: u64 = 1024 * 1024;
