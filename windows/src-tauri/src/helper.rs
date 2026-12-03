@@ -17,13 +17,11 @@ use tokio::sync::oneshot;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-/// No console for the helper at all: it is a background program, and on a machine whose default terminal is
-/// Windows Terminal a console-subsystem child shows up as a window with a tab in it. `CREATE_NO_WINDOW` alone
-/// still leaves a console host attached, so the spawn is detached as well — the pipes are what it talks to.
+/// A console with no window. hive-core runs console programs of its own (`claude auth status` every minute), and
+/// they inherit this hidden console. Don't add `DETACHED_PROCESS`: Windows then ignores `CREATE_NO_WINDOW`, the
+/// helper has no console to pass on, and every program it runs opens a terminal window.
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-#[cfg(windows)]
-const DETACHED_PROCESS: u32 = 0x0000_0008;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const LOG_LIMIT: u64 = 1024 * 1024;
@@ -88,7 +86,7 @@ impl Helper {
             .stderr(Stdio::piped())
             .env("PATH", child_path(&exe));
         #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        command.creation_flags(CREATE_NO_WINDOW);
         let mut child = command
             .spawn()
             .map_err(|error| format!("couldn't start {}: {error}", exe.display()))?;

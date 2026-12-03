@@ -10,6 +10,14 @@ use std::process::{Command, Stdio};
 const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "Agent Hive";
 
+/// `reg.exe` without the console window a program with no console of its own would open for it.
+fn reg() -> Command {
+    let mut command = Command::new("reg");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, crate::helper::CREATE_NO_WINDOW);
+    command
+}
+
 pub fn executable() -> Option<PathBuf> {
     std::env::current_exe().ok()
 }
@@ -27,7 +35,7 @@ pub fn set(on: bool) -> Result<bool, String> {
         arguments.extend(["delete".into(), KEY.into(), "/v".into(), NAME.into(), "/f".into()]);
     }
 
-    let output = Command::new("reg")
+    let output = reg()
         .args(&arguments)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -46,7 +54,7 @@ pub fn set(on: bool) -> Result<bool, String> {
 
 /// Whether the `Run` value is present.
 pub fn is_enabled() -> bool {
-    let output = Command::new("reg")
+    let output = reg()
         .args(["query", KEY, "/v", NAME])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
