@@ -128,6 +128,10 @@ enum AntigravityTranscript {
         case "edit_file", "write_file":
             let path = firstTruthy("Path")
             return ("write", "Write \(naming.short(path))", path)
+        case "webview_browser":
+            let intention = Text.oneLine(firstTruthy("intention", "intent"), 100)
+            let title = summary.isEmpty ? (intention.isEmpty ? "Use browser" : intention) : summary
+            return ("web", title, Py.repr(.object(args)))
         case "search_web", "call_mcp_tool":
             return ("web", "Search \(value("query"))", Py.repr(.object(args)))
         case "invoke_subagent":
@@ -173,6 +177,9 @@ enum AntigravityTranscript {
                     case "edit_file", "write_file":
                         let path = args["Path"].map(Py.str) ?? ""
                         items.append(LiveItem(id: id, t: ts, k: "file", text: "Write \(naming.short(path))", open: true))
+                    case "webview_browser":
+                        let (_, title, body) = label(name, args, naming: naming)
+                        items.append(LiveItem(id: id, t: ts, k: "tool", text: title, body: Text.prefix(body, 1500), open: true))
                     default:
                         items.append(LiveItem(id: id, t: ts, k: "tool", text: summary.isEmpty ? "Use \(name)" : summary,
                                               body: Text.prefix(Py.repr(.object(args)), 1500), open: true))

@@ -18,6 +18,10 @@ struct WorkspaceActions: ActionHandler {
         await AntigravityOpener(paths: .current).open(sessionId: sessionId, cwd: cwd)
     }
 
+    func openInBrowser(_ url: URL) -> Bool {
+        DispatchQueue.main.sync { NSWorkspace.shared.open(url) }
+    }
+
     func reveal(folder: URL) -> Bool {
         DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         return true

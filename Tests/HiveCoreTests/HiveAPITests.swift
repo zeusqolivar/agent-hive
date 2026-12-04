@@ -7,13 +7,43 @@ final class RecordingActions: ActionHandler, @unchecked Sendable {
     private(set) var opened: [String] = []
     private(set) var revealed: [URL] = []
     private(set) var antigravity: [(sessionId: String, cwd: String?)] = []
-    func open(hostSessionId: String) -> Bool { lock.withLock { opened.append(hostSessionId) }; return true }
+    private(set) var browserURLs: [URL] = []
+    private(set) var browserTranscripts: [String] = []
+    private(set) var resumed: [(id: String, cwd: String?, provider: String?)] = []
+    let canOpenClaudeDesktop: Bool
+    let canOpenBrowserTranscript: Bool
+    let canSwitchAntigravity: Bool
+    let canResumeInTerminal: Bool
+
+    init(canOpenClaudeDesktop: Bool = true, canResumeInTerminal: Bool = false,
+         canOpenBrowserTranscript: Bool = false, canSwitchAntigravity: Bool = true) {
+        self.canOpenClaudeDesktop = canOpenClaudeDesktop
+        self.canResumeInTerminal = canResumeInTerminal
+        self.canOpenBrowserTranscript = canOpenBrowserTranscript
+        self.canSwitchAntigravity = canSwitchAntigravity
+    }
+
+    func open(hostSessionId: String) -> Bool {
+        lock.withLock { opened.append(hostSessionId) }
+        return canOpenClaudeDesktop
+    }
+    func openInBrowser(_ url: URL) -> Bool { lock.withLock { browserURLs.append(url) }; return true }
+    func openBrowserTranscript(_ html: String) -> Bool {
+        lock.withLock { browserTranscripts.append(html) }
+        return true
+    }
+    func openInTerminal(sessionId: String, cwd: String?, provider: String?) -> Bool {
+        lock.withLock { resumed.append((sessionId, cwd, provider)) }
+        return canResumeInTerminal
+    }
     func reveal(folder: URL) -> Bool { lock.withLock { revealed.append(folder) }; return true }
     func openAntigravity(sessionId: String, cwd: String?) async -> (ok: Bool, message: String) {
         lock.withLock { antigravity.append((sessionId, cwd)) }
-        return (true, "Opened session in Antigravity.")
+        return canSwitchAntigravity ? (true, "Opened session in Antigravity.") : (false, "Desktop connection unavailable.")
     }
-    var calls: Int { lock.withLock { opened.count + revealed.count + antigravity.count } }
+    var calls: Int {
+        lock.withLock { opened.count + revealed.count + antigravity.count + browserURLs.count + browserTranscripts.count + resumed.count }
+    }
 }
 
 @Suite struct HiveAPITests {
@@ -153,6 +183,16 @@ final class RecordingActions: ActionHandler, @unchecked Sendable {
         let (s3, _) = await Self.post(api, "/api/action", #"{"sessionId": "sess-asked-0002", "action": "open"}"#)
         #expect(s3 == 409)
         #expect(await Self.post(api, "/api/action", #"{"sessionId": "sess-main-0001", "action": "delete"}"#).0 == 400)
+    }
+
+    @Test func claudeWithoutADesktopHandlerResumesTheSelectedSession() async throws {
+        let actions = RecordingActions(canOpenClaudeDesktop: false, canResumeInTerminal: true)
+        let api = try await Self.api(actions: actions)
+        let (status, body) = await Self.post(api, "/api/action", #"{"sessionId":"sess-main-0001","action":"open"}"#)
+        #expect(status == 200)
+        #expect(body?["message"] == "Started the selected session in a terminal.")
+        #expect(actions.resumed.map(\.id) == ["sess-main-0001"])
+        #expect(actions.resumed.first?.provider == nil)
     }
 
     @Test func skillsJobValidation() async throws {

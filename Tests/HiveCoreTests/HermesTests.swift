@@ -76,4 +76,22 @@ import Testing
         #expect(rows.filter { $0.provider == "hermes" }.map(\.id).sorted()
             == ["hermes-busy-0001", "hermes-ended-0003", "hermes-idle-0002"])
     }
+
+    @Test func selectingAHermesRowShowsItsDetailsAndResumesThatSession() async throws {
+        let paths = try Self.paths()
+        let board = Board(paths: paths, processes: FixedProcesses(table: [:]), now: { Self.now })
+        await board.refresh()
+        let actions = RecordingActions(canResumeInTerminal: true)
+        let api = AntigravityActionTests.api(board, actions: actions)
+        let detail = await api.handle(method: "GET", path: "/api/session/hermes-idle-0002", body: nil)
+        #expect(detail.status == 200)
+        #expect(try JSON.parse(detail.body)["name"] == "Weekly review")
+        let (status, _) = await HiveAPITests.post(api, "/api/action",
+                                                  #"{"sessionId":"hermes-idle-0002","action":"open"}"#)
+        #expect(status == 200)
+        #expect(actions.opened.isEmpty)
+        #expect(actions.resumed.map(\.id) == ["hermes-idle-0002"])
+        #expect(actions.resumed.first?.provider == "hermes")
+    }
+
 }

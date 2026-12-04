@@ -1,9 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-// On Windows, URLSession and friends live in a separate module.
-import FoundationNetworking
-#endif
-
 #if os(Windows)
 import WinSDK
 #endif
@@ -15,29 +10,8 @@ import WinSDK
 public struct HelperActions: ActionHandler {
     public init() {}
 
-    /// Opening a Claude desktop session needs the `claude://` scheme to have a handler. On the PC that
-    /// docs/windows/phase-0-findings.md describes it has none (`AssocQueryString` returns 0x80070483), so this
-    /// asks Windows anyway — an app update that registers the scheme then works with no change here — and the
-    /// page falls back to `openInTerminal`.
+    /// Opens the desktop conversation only when Windows has a Claude URL handler.
     public func open(hostSessionId: String) -> Bool {
-        #if os(Windows)
-        var parts = URLComponents()
-        parts.scheme = "claude"
-        parts.host = "code"
-        parts.path = "/continue"
-        parts.queryItems = [URLQueryItem(name: "session", value: hostSessionId),
-                            URLQueryItem(name: "source", value: "desktop_action")]
-        guard let url = parts.url?.absoluteString else { return false }
-        // ShellExecuteW reports success for a scheme nobody handles — it opens the "how do you want to open
-        // this" prompt instead — so the association is checked first.
-        if hasHandler(for: "claude"), shellOpen(verb: nil, file: url, parameters: nil) {
-            return true
-        }
-        // No handler: bring the Claude desktop app forward instead, starting it when it isn't running. That is
-        // what "Open in Claude" has to mean here; the terminal resume is the caller's last resort.
-        return focusOrLaunchClaudeApp()
-        #else
-        // The Mac app does this itself; a headless helper on the Mac still has `open`.
         var parts = URLComponents()
         parts.scheme = "claude"
         parts.host = "code"
@@ -45,7 +19,18 @@ public struct HelperActions: ActionHandler {
         parts.queryItems = [URLQueryItem(name: "session", value: hostSessionId),
                             URLQueryItem(name: "source", value: "desktop_action")]
         guard let url = parts.url else { return false }
-        return (try? Subprocess.run(URL(filePath: "/usr/bin/open"), [url.absoluteString], timeout: 5)) != nil
+        #if os(Windows)
+        return hasHandler(for: "claude") && shellOpen(file: url.absoluteString)
+        #else
+        return (try? Subprocess.run(URL(filePath: "/usr/bin/open"), [url.absoluteString], timeout: 5))?.status == 0
+        #endif
+    }
+
+    public func openInBrowser(_ url: URL) -> Bool {
+        #if os(Windows)
+        return shellOpen(file: url.absoluteString)
+        #else
+        return (try? Subprocess.run(URL(filePath: "/usr/bin/open"), [url.absoluteString], timeout: 5))?.status == 0
         #endif
     }
 
@@ -53,7 +38,7 @@ public struct HelperActions: ActionHandler {
     public func reveal(folder: URL) -> Bool {
         #if os(Windows)
         // ShellExecuteW, because Explorer wants `/select,"<path>"` with its own quoting.
-        return shellOpen(verb: nil, file: "explorer.exe", parameters: "/select,\"\(folder.path)\"")
+        return shellOpen(file: "explorer.exe", parameters: "/select,\"\(folder.path)\"")
         #else
         return (try? Subprocess.run(URL(filePath: "/usr/bin/open"), ["-R", folder.path], timeout: 5)) != nil
         #endif
@@ -61,122 +46,63 @@ public struct HelperActions: ActionHandler {
 
     public func openAntigravity(sessionId: String, cwd: String?) async -> (ok: Bool, message: String) {
         #if os(Windows)
-        // The session's chat is a page inside Antigravity's own window, at `/c/<id>` on the app's local hub.
-        // Switching the app to that page needs the Chrome DevTools endpoint the Mac opener uses, and Antigravity
-        // only opens one when it was started with a debugging port. So: switch to the page when that endpoint is
-        // there, and otherwise bring the window forward, where the chat already is on the last conversation.
-        var switched = false
-        if let port = antigravityDevToolsPort() {
-            switched = await activateAntigravityPage(root: "http://127.0.0.1:\(port)")
+        let paths = HivePaths.current
+        let table = (try? ProcessSources.system().snapshot()) ?? [:]
+        guard let hub = AntigravityReader.hub(paths: paths, pidAlive: SessionReader.pidAlive, table: table) else {
+            return (false, "Antigravityâ€™s local session server is unavailable.")
         }
-        let focused = focusOrLaunchAntigravityApp()
-        if switched { return (true, "Opened Antigravity.") }
-        return (focused, focused ? "Brought Antigravity forward." : "Couldn't find the Antigravity window.")
+        if (try? await AntigravityOpener(paths: paths).switchConversation(sessionId, hub: hub)) == true {
+            if let app = table.values.first(where: { AgentProcesses.isAntigravityApp($0.cmd) }),
+               let window = Self.mainWindow(of: DWORD(app.pid)) {
+                _ = Self.bringForward(window)
+            }
+            return (true, "Opened session in Antigravity.")
+        }
+        return (false, "Antigravity’s desktop connection is unavailable.")
         #else
         return await AntigravityOpener(paths: .current).open(sessionId: sessionId, cwd: cwd)
         #endif
     }
 
     #if os(Windows)
-    /// Continues a session in a terminal: Windows Terminal if it is there, a console window otherwise, running
-    /// `claude --resume <id>` in the session's own folder.
-    ///
-    /// This is what "Open in Claude" means on Windows while the desktop app has no `claude://` handler. The id is
-    /// already limited to `[A-Za-z0-9_-]` by the API's route, and every argument is quoted here as well.
-    public func openInTerminal(sessionId: String, cwd: String?) -> Bool {
+    public var canOpenBrowserTranscript: Bool { true }
+
+    public func openBrowserTranscript(_ html: String) -> Bool {
+        let file = FileManager.default.temporaryDirectory.appending(path: "agent-hive-\(UUID().uuidString).html")
+        do {
+            try html.write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            return false
+        }
+        if shellOpen(file: file.path) { return true }
+        try? FileManager.default.removeItem(at: file)
+        return false
+    }
+
+    public var canResumeInTerminal: Bool { true }
+    public var canOpenClaudeDesktop: Bool { hasHandler(for: "claude") }
+
+    /// Continue a known conversation using its provider's CLI.
+    public func openInTerminal(sessionId: String, cwd: String?, provider: String? = nil) -> Bool {
         guard Patterns.isID(sessionId) else { return false }
-        let folder = cwd.flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.currentDirectoryPath
-        guard let claude = ToolLocator.find("claude", home: FileManager.default.homeDirectoryForCurrentUser,
-                                           environment: ProcessInfo.processInfo.environment) else {
-            diagnose("no claude command found for the terminal fallback")
-            return false
+        let tool: String
+        switch provider {
+        case nil: tool = "claude"
+        case "hermes": tool = "hermes"
+        default: return false
         }
+        let manager = FileManager.default
+        guard let executable = ToolLocator.find(tool, home: manager.homeDirectoryForCurrentUser,
+                                                environment: ProcessInfo.processInfo.environment) else { return false }
+        var isDirectory: ObjCBool = false
+        let directory = cwd.flatMap { manager.fileExists(atPath: $0, isDirectory: &isDirectory) && isDirectory.boolValue ? $0 : nil }
+            ?? manager.homeDirectoryForCurrentUser.path
         let resume = "--resume \(sessionId)"
-        if shellOpen(verb: nil, file: "wt.exe", parameters: "-d \"\(folder)\" \"\(claude.path)\" \(resume)") {
+        if executable.pathExtension.lowercased() == "exe",
+           shellOpen(file: "wt.exe", parameters: "-d . \"\(executable.path)\" \(resume)", directory: directory) {
             return true
         }
-        diagnose("wt.exe not available, trying a console window")
-        // `start` takes the working directory itself, which avoids a fragile `cd && …` chain.
-        return shellOpen(verb: nil, file: "cmd.exe",
-                         parameters: "/c start \"\" /D \"\(folder)\" \"\(claude.path)\" \(resume)")
-    }
-
-    /// One line on stderr, which the shell saves to its log. Never a key, a path from a transcript or a message.
-    private func diagnose(_ message: String) {
-        Diagnostics.write("helper action: " + message)
-    }
-
-
-    #if os(Windows)
-    /// The Claude desktop app: brought forward if it is running, started if it isn't, and false only when there
-    /// is no app to show — which is when the caller falls back to a terminal.
-    ///
-    /// The app registers no `claude://` handler on the PC phase 0 measured, so a session cannot be deep-linked.
-    /// Focusing the app is the honest version of the same gesture.
-    func focusOrLaunchClaudeApp() -> Bool {
-        let table = (try? ProcessSources.system().snapshot()) ?? [:]
-        let pids = table.values.filter { AgentProcesses.isClaudeDesktop($0.cmd) }.map(\.pid).sorted()
-        for pid in pids {
-            guard let window = Self.mainWindow(of: DWORD(pid)) else { continue }
-            let brought = Self.bringForward(window)
-            diagnose(brought ? "brought the Claude app forward" : "the Claude app is up but Windows kept the focus")
-            return true
-        }
-        guard let app = Self.claudeAppExecutable() else {
-            diagnose("the Claude desktop app is neither running nor found in WindowsApps")
-            return false
-        }
-        diagnose("starting the Claude desktop app")
-        return shellOpen(verb: nil, file: app, parameters: nil)
-    }
-
-    /// The port Antigravity writes when it runs with `--remote-debugging-port=0`, if it is running that way.
-    func antigravityDevToolsPort() -> Int? {
-        for file in HivePaths.current.antigravityDevToolsPorts {
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let first = text.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
-            if let port = Int(Text.strip(first)) { return port }
-        }
-        return nil
-    }
-
-    /// Asks the DevTools endpoint to make its page the active one: `/json/list` to learn the id, then
-    /// `/json/activate/<id>`. Both with the same two-second limit the Mac uses, and both optional: a failure
-    /// here only means the window comes forward instead.
-    func activateAntigravityPage(root: String) async -> Bool {
-        guard let list = URL(string: root + "/json/list") else { return false }
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 2
-        configuration.connectionProxyDictionary = [:]
-        let session = URLSession(configuration: configuration)
-        guard let data = try? await session.data(for: URLRequest(url: list)).0,
-              let targets = try? JSON.parse(data),
-              let pages = targets.array else { return false }
-        guard let page = pages.first(where: { entry in
-            entry["type"]?.string == "page" && (entry["url"]?.string ?? "").contains("127.0.0.1")
-        }) else { return false }
-        let identifier = Py.str(page["id"] ?? .null)
-        guard let activate = URL(string: root + "/json/activate/" + identifier) else { return false }
-        return (try? await session.data(for: URLRequest(url: activate)).0) != nil
-    }
-
-    /// The Antigravity window: brought forward if it is running, started from its own folder if it isn't.
-    func focusOrLaunchAntigravityApp() -> Bool {
-        let table = (try? ProcessSources.system().snapshot()) ?? [:]
-        let pids = table.values.filter { AgentProcesses.isAntigravityApp($0.cmd) }.map(\.pid).sorted()
-        for pid in pids {
-            guard let window = Self.mainWindow(of: DWORD(pid)) else { continue }
-            let brought = Self.bringForward(window)
-            diagnose(brought ? "brought the Antigravity app forward" : "Antigravity is up but Windows kept the focus")
-            return true
-        }
-        let executable = HivePaths.current.antigravityApp.appending(path: "Antigravity.exe").path
-        guard FileManager.default.fileExists(atPath: executable) else {
-            diagnose("the Antigravity app is neither running nor installed")
-            return false
-        }
-        diagnose("starting the Antigravity app")
-        return shellOpen(verb: nil, file: executable, parameters: nil)
+        return shellOpen(file: executable.path, parameters: resume, directory: directory)
     }
 
     /// The window a process owns that a person would call its window: visible, and big enough not to be a
@@ -222,33 +148,24 @@ public struct HelperActions: ActionHandler {
         return false
     }
 
-    /// Where the Store build of the Claude app keeps its executable, found by looking rather than by assuming a
-    /// version number.
-    static func claudeAppExecutable() -> String? {
-        let packages = "C:\\Program Files\\WindowsApps"
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: packages)) ?? []
-        for name in names.sorted(by: >) where name.hasPrefix("Claude_") {
-            let candidate = packages + "\\" + name + "\\app\\Claude.exe"
-            if FileManager.default.fileExists(atPath: candidate) { return candidate }
-        }
-        return nil
-    }
-    #endif
-
-    /// Whether Windows has a program registered for a URL scheme, which is what `AssocQueryStringW` answers.
+    /// Store apps have an AppX protocol handler even when the shell lookup has no executable to return.
     private func hasHandler(for scheme: String) -> Bool {
-        var size = DWORD(1024)
-        var buffer = [WCHAR](repeating: 0, count: Int(size))
-        let status = scheme.withCString(encodedAs: UTF16.self) { schemePointer in
-            buffer.withUnsafeMutableBufferPointer { out in
-                AssocQueryStringW(ASSOCF(0), ASSOCSTR_EXECUTABLE, schemePointer, nil, out.baseAddress, &size)
+        func association(_ kind: ASSOCSTR) -> String? {
+            var size = DWORD(1024)
+            var buffer = [WCHAR](repeating: 0, count: Int(size))
+            return scheme.withCString(encodedAs: UTF16.self) { schemePointer in
+                buffer.withUnsafeMutableBufferPointer { out in
+                    let status = AssocQueryStringW(ASSOCF(0), kind, schemePointer, nil, out.baseAddress, &size)
+                    guard status == S_OK, let result = out.baseAddress else { return nil }
+                    return String(decodingCString: result, as: UTF16.self)
+                }
             }
         }
-        return status == S_OK
+        return association(ASSOCSTR_EXECUTABLE) != nil || association(ASSOCSTR_PROGID)?.hasPrefix("AppX") == true
     }
 
     /// `ShellExecuteW`, which needs its own quoting rules and reports success as a value above 32.
-    private func shellOpen(verb: String?, file: String, parameters: String?) -> Bool {
+    private func shellOpen(file: String, parameters: String? = nil, directory: String? = nil) -> Bool {
         var opened = false
         /// `withCString(encodedAs:)` for a pointer that may be nil, which `ShellExecuteW`'s arguments allow.
         func withWide<T>(_ value: String?, _ body: (UnsafePointer<WCHAR>?) -> T) -> T {
@@ -257,8 +174,8 @@ public struct HelperActions: ActionHandler {
         }
         withWide(file) { filePointer in
             withWide(parameters) { parametersPointer in
-                withWide(verb) { verbPointer in
-                    let result = ShellExecuteW(nil, verbPointer, filePointer, parametersPointer, nil, SW_SHOWNORMAL)
+                withWide(directory) { directoryPointer in
+                    let result = ShellExecuteW(nil, nil, filePointer, parametersPointer, directoryPointer, SW_SHOWNORMAL)
                     opened = Int(bitPattern: result) > 32
                 }
             }
