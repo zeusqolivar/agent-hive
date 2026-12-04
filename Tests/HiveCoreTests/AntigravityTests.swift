@@ -364,6 +364,36 @@ final class FakeDevTools: DevToolsClient, @unchecked Sendable {
         #expect(actions.browserURLs.map(\.absoluteString) == ["http://127.0.0.1:50001/c/agy-ask-0002"])
     }
 
+    @Test func windowsBrowserShowsTheSelectedTranscriptWithoutAnAntigravityCookie() async throws {
+        let board = try AntigravityContractTests.board()
+        await board.refresh()
+        let actions = RecordingActions(canOpenBrowserTranscript: true)
+        let api = Self.api(board, actions: actions)
+        let (status, _) = await HiveAPITests.post(api, "/api/action", #"{"sessionId":"agy-run-0001","action":"browser"}"#)
+        #expect(status == 200)
+        let html = try #require(actions.browserTranscripts.first)
+        #expect(html.contains("<h1>Build the landing page</h1>"))
+        #expect(html.contains("Content-Security-Policy"))
+        #expect(actions.browserURLs.isEmpty)
+        let escaped = BrowserTranscript.render(title: "A & B", items: [["k": "say", "text": "<script>hi</script>"]])
+        #expect(escaped.contains("A &amp; B"))
+        #expect(escaped.contains("&lt;script&gt;hi&lt;/script&gt;"))
+        #expect(!escaped.contains("<script>"))
+    }
+
+    @Test func windowsWithoutADesktopConnectionOffersTheSameSessionsLiveTranscript() async throws {
+        let board = try AntigravityContractTests.board()
+        await board.refresh()
+        let actions = RecordingActions(canOpenBrowserTranscript: true, canSwitchAntigravity: false)
+        let api = Self.api(board, actions: actions)
+        let (status, body) = await HiveAPITests.post(api, "/api/action", #"{"sessionId":"agy-ask-0002","action":"open"}"#)
+        #expect(status == 200)
+        #expect(body?["ok"] == false)
+        #expect(body?["watch"] == true)
+        #expect(actions.antigravity.map(\.sessionId) == ["agy-ask-0002"])
+        #expect(actions.browserURLs.isEmpty && actions.browserTranscripts.isEmpty)
+    }
+
     /// Replies are for Claude Code sessions: an Antigravity row, even an ended one, gets no reply box.
     @Test func antigravityRowsTakeNoReplies() async throws {
         let runner = FakeReplyRunner()

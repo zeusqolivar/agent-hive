@@ -635,14 +635,14 @@ function renderDetail(){
   const isAntigravity = d.provider === "google" || d.entry === "antigravity";
   if(isAntigravity){
     if(d.live || d.webUrl) acts.push(`<button class="btn main" data-act="open">Open in Antigravity</button>`);
-    if(d.webUrl) acts.push(`<button class="btn" data-act="browser">Open in browser</button>`);
+    if(caps.openBrowserTranscript || d.webUrl) acts.push(`<button class="btn" data-act="browser">Open in browser</button>`);
   } else if(d.provider === "hermes" && caps.resumeInTerminal){
     acts.push(`<button class="btn main" data-act="open">Resume in terminal</button>`);
   } else if(!d.provider){
     if(d.live && d.hostId && caps.openClaudeDesktop !== false) acts.push(`<button class="btn main" data-act="open">Open in Claude</button>`);
     else if(caps.resumeInTerminal) acts.push(`<button class="btn main" data-act="open">Resume in Claude Code</button>`);
   }
-  if(d.live) acts.push(`<a class="btn" href="#/terminal/${esc(d.id)}">Watch terminal</a>`);
+  if(d.live || isAntigravity && caps.openBrowserTranscript) acts.push(`<a class="btn" href="#/terminal/${esc(d.id)}">Watch terminal</a>`);
   // Only an app that can send replies (capabilities.reply) offers a reply box; otherwise nothing new shows.
   const canReply = ui.board?.capabilities?.reply && d.canReply;
   // A running Claude session can't take a reply from outside, so offer to copy the answer and open it there.
@@ -843,6 +843,9 @@ async function act(action, id = ui.sel){
   try {
     const r = await api("/api/action", {method:"POST", headers:{"Content-Type":"application/json"},
       body:JSON.stringify({action, sessionId:id})});
+    if(r.watch && ui.sel === id && (ui.view === "agents" || ui.view === "classroom")){
+      location.hash = "#/terminal/" + encodeURIComponent(id);
+    }
     toast(r.message);
   } catch(err){ toast(err.message); }
 }
@@ -1015,7 +1018,7 @@ function termItem(e){
   return `<div class="tl-i say">${time}${sub}${esc(e.text)}</div>`;
 }
 function renderTermList(){
-  const list = (ui.board?.sessions || []).filter(s => s.group !== "ended");
+  const list = (ui.board?.sessions || []).filter(s => s.live || s.id === ui.termSel);
   if(!ui.termSel && list.length){ ui.termSel = (list.find(s => s.group === "working") || list[0]).id; }
   const rows = list.map(s => `<a class="rc ${s.id === ui.termSel ? "sel" : ""}" href="#/terminal/${esc(s.id)}">${HEX(s.group)}<span class="nm">${esc(s.name)}</span><span class="st">${esc(STATE_WORDS[s.group])}</span></a>`).join("");
   setIf($("#termList"), "termList", rows || `<div class="empty">No sessions are open.</div>`);

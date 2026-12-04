@@ -151,6 +151,7 @@ public actor Board {
         self.replies = replies
         var caps = JSONObject(["reply": .bool(replies != nil)])
         if let actions {
+            caps["openBrowserTranscript"] = .bool(actions.canOpenBrowserTranscript)
             caps["resumeInTerminal"] = .bool(actions.canResumeInTerminal)
             caps["openClaudeDesktop"] = .bool(actions.canOpenClaudeDesktop)
         }

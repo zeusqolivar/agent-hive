@@ -8,13 +8,19 @@ final class RecordingActions: ActionHandler, @unchecked Sendable {
     private(set) var revealed: [URL] = []
     private(set) var antigravity: [(sessionId: String, cwd: String?)] = []
     private(set) var browserURLs: [URL] = []
+    private(set) var browserTranscripts: [String] = []
     private(set) var resumed: [(id: String, cwd: String?, provider: String?)] = []
     let canOpenClaudeDesktop: Bool
+    let canOpenBrowserTranscript: Bool
+    let canSwitchAntigravity: Bool
     let canResumeInTerminal: Bool
 
-    init(canOpenClaudeDesktop: Bool = true, canResumeInTerminal: Bool = false) {
+    init(canOpenClaudeDesktop: Bool = true, canResumeInTerminal: Bool = false,
+         canOpenBrowserTranscript: Bool = false, canSwitchAntigravity: Bool = true) {
         self.canOpenClaudeDesktop = canOpenClaudeDesktop
         self.canResumeInTerminal = canResumeInTerminal
+        self.canOpenBrowserTranscript = canOpenBrowserTranscript
+        self.canSwitchAntigravity = canSwitchAntigravity
     }
 
     func open(hostSessionId: String) -> Bool {
@@ -22,6 +28,10 @@ final class RecordingActions: ActionHandler, @unchecked Sendable {
         return canOpenClaudeDesktop
     }
     func openInBrowser(_ url: URL) -> Bool { lock.withLock { browserURLs.append(url) }; return true }
+    func openBrowserTranscript(_ html: String) -> Bool {
+        lock.withLock { browserTranscripts.append(html) }
+        return true
+    }
     func openInTerminal(sessionId: String, cwd: String?, provider: String?) -> Bool {
         lock.withLock { resumed.append((sessionId, cwd, provider)) }
         return canResumeInTerminal
@@ -29,9 +39,11 @@ final class RecordingActions: ActionHandler, @unchecked Sendable {
     func reveal(folder: URL) -> Bool { lock.withLock { revealed.append(folder) }; return true }
     func openAntigravity(sessionId: String, cwd: String?) async -> (ok: Bool, message: String) {
         lock.withLock { antigravity.append((sessionId, cwd)) }
-        return (true, "Opened session in Antigravity.")
+        return canSwitchAntigravity ? (true, "Opened session in Antigravity.") : (false, "Desktop connection unavailable.")
     }
-    var calls: Int { lock.withLock { opened.count + revealed.count + antigravity.count + browserURLs.count + resumed.count } }
+    var calls: Int {
+        lock.withLock { opened.count + revealed.count + antigravity.count + browserURLs.count + browserTranscripts.count + resumed.count }
+    }
 }
 
 @Suite struct HiveAPITests {

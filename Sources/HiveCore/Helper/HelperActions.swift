@@ -58,16 +58,27 @@ public struct HelperActions: ActionHandler {
             }
             return (true, "Opened session in Antigravity.")
         }
-        if let url = hub.browserURL(sessionId: sessionId), openInBrowser(url) {
-            return (true, "Opened the Antigravity session in your browser.")
-        }
-        return (false, "Couldn't open the selected Antigravity session.")
+        return (false, "Antigravity’s desktop connection is unavailable.")
         #else
         return await AntigravityOpener(paths: .current).open(sessionId: sessionId, cwd: cwd)
         #endif
     }
 
     #if os(Windows)
+    public var canOpenBrowserTranscript: Bool { true }
+
+    public func openBrowserTranscript(_ html: String) -> Bool {
+        let file = FileManager.default.temporaryDirectory.appending(path: "agent-hive-\(UUID().uuidString).html")
+        do {
+            try html.write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            return false
+        }
+        if shellOpen(file: file.path) { return true }
+        try? FileManager.default.removeItem(at: file)
+        return false
+    }
+
     public var canResumeInTerminal: Bool { true }
     public var canOpenClaudeDesktop: Bool { hasHandler(for: "claude") }
 

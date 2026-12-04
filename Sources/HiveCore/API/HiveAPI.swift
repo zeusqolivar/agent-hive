@@ -9,6 +9,8 @@ public protocol ActionHandler: Sendable {
     /// Brings Antigravity forward on a conversation (`AntigravityOpener`).
     func openAntigravity(sessionId: String, cwd: String?) async -> (ok: Bool, message: String)
     func openInBrowser(_ url: URL) -> Bool
+    var canOpenBrowserTranscript: Bool { get }
+    func openBrowserTranscript(_ html: String) -> Bool
     var canResumeInTerminal: Bool { get }
     var canOpenClaudeDesktop: Bool { get }
     func openInTerminal(sessionId: String, cwd: String?, provider: String?) -> Bool
@@ -16,6 +18,8 @@ public protocol ActionHandler: Sendable {
 
 extension ActionHandler {
     public func openInBrowser(_ url: URL) -> Bool { false }
+    public var canOpenBrowserTranscript: Bool { false }
+    public func openBrowserTranscript(_ html: String) -> Bool { false }
     public var canResumeInTerminal: Bool { false }
     public var canOpenClaudeDesktop: Bool { true }
     public func openInTerminal(sessionId: String, cwd: String?, provider: String?) -> Bool { false }
@@ -204,7 +208,16 @@ public struct HiveAPI: Sendable {
             }
             return Self.reply(200, ["ok": true, "message": "Opened the folder in Finder."])
         case "browser":
-            guard row.provider == "google", let address = row.webUrl, let url = URL(string: address) else {
+            guard row.provider == "google" else { return Self.error(409, "This session has no browser view.") }
+            if actions.canOpenBrowserTranscript {
+                guard let data = await board.live(sid), let transcript = try? JSON.parse(data) else {
+                    return Self.error(409, "This session’s transcript is unavailable.")
+                }
+                let html = BrowserTranscript.render(title: row.name, items: transcript["items"]?.array ?? [])
+                guard actions.openBrowserTranscript(html) else { return Self.error(500, "Couldn't open the transcript in your browser.") }
+                return Self.reply(200, ["ok": true, "message": "Opened a transcript snapshot in your browser."])
+            }
+            guard let address = row.webUrl, let url = URL(string: address) else {
                 return Self.error(409, "This session’s browser address is unavailable.")
             }
             guard actions.openInBrowser(url) else { return Self.error(500, "Couldn't open your browser.") }
@@ -212,6 +225,9 @@ public struct HiveAPI: Sendable {
         case "open":
             if row.provider == "google" || row.entry == "antigravity" {
                 let r = await actions.openAntigravity(sessionId: sid, cwd: row.cwd)
+                if !r.ok && actions.canOpenBrowserTranscript {
+                    return Self.reply(200, ["ok": false, "message": .string("\(r.message) Showing the session in Agent Hive."), "watch": true])
+                }
                 return Self.reply(200, ["ok": .bool(r.ok), "message": .string(r.message), "url": JSON(row.webUrl)])
             }
             guard row.provider == nil || row.provider == "hermes" else {
