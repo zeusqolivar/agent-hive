@@ -11,6 +11,11 @@ public struct AntigravityHub: Sendable, Equatable {
     public var pid: Int
     public var httpPort: JSON
     public var httpsPort: JSON
+
+    func browserURL(sessionId: String) -> URL? {
+        guard let port = httpPort.int, (1...65_535).contains(port), Patterns.isID(sessionId) else { return nil }
+        return URL(string: "http://127.0.0.1:\(port)/c/\(sessionId)")
+    }
 }
 
 /// Google Antigravity conversations as board rows, as server.py's `read_antigravity_sessions` builds them: from
@@ -117,9 +122,14 @@ final class AntigravityReader: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: path) else { return nil }
         guard let db = try? ReadonlyDatabase.open(path) else { return nil }
         defer { sqlite3_close(db) }
-        return try? OpenClawReader.query(db, "SELECT conversation_id, title, status, last_modified_time, not_fully_idle, "
-                                         + "killed, workspace_uris, last_user_input_time FROM conversation_summaries "
-                                         + "WHERE killed = 0 ORDER BY last_modified_time DESC LIMIT 40")
+        let fields = "c.conversation_id, c.title, c.status, c.last_modified_time, c.not_fully_idle, "
+            + "c.workspace_uris, c.last_user_input_time"
+        let recent = "WHERE c.killed = 0 ORDER BY c.last_modified_time DESC LIMIT 40"
+        // Older versions of the database have conversation summaries without subagent metadata.
+        let withParents = "SELECT \(fields), c.agent_name, p.title AS parent_title, p.workspace_uris AS parent_uris "
+            + "FROM conversation_summaries c LEFT JOIN conversation_summaries p ON p.conversation_id = c.parent_conversation_id \(recent)"
+        return (try? OpenClawReader.query(db, withParents))
+            ?? (try? OpenClawReader.query(db, "SELECT \(fields) FROM conversation_summaries c \(recent)"))
     }
 
     /// The first workspace folder: a `file://` URI's path, or the URI as it is.
@@ -128,14 +138,20 @@ final class AntigravityReader: @unchecked Sendable {
         guard let first = (try? JSON.parse(text))?.array?.first?.string else { return nil }
         guard first.hasPrefix("file://") else { return first }
         let rest = String(first.dropFirst(7))
-        return rest.removingPercentEncoding ?? rest
+        let path = rest.removingPercentEncoding ?? rest
+        #if os(Windows)
+        if path.range(of: #"^/[A-Za-z]:/"#, options: .regularExpression) != nil {
+            return String(path.dropFirst())
+        }
+        if !path.hasPrefix("/") { return "//" + path }
+        #endif
+        return path
     }
 
     func sessions(_ table: [Int32: ProcRecord]) -> [(row: BoardRow, raw: SessionFile)] {
         guard let records = conversations() else { return [] }
         let hub = hub(table)
         let appPid = hub?.pid ?? pid(table)
-        let httpPort = hub?.httpPort ?? .null
         let liveApp = appPid.map(alive) ?? false
         let proc = liveApp ? appPid.flatMap { table[Int32($0)] } : nil
         let nowTs = now().timeIntervalSince1970
@@ -145,7 +161,7 @@ final class AntigravityReader: @unchecked Sendable {
             else { continue }
             let age = nowTs - TimeInterval(lastTs)
             if age > Self.listWindow { continue }
-            let cwd = Self.folder(r["workspace_uris"])
+            let cwd = Self.folder(r["workspace_uris"]) ?? Self.folder(r["parent_uris"])
             let (project, worktree) = naming.projectOf(cwd)
             lock.withLock { projects[sid] = project }
 
@@ -188,8 +204,12 @@ final class AntigravityReader: @unchecked Sendable {
                 }
             }
             let prompt = Text.oneLine(tail?.prompt, 60)
-            let name = title ?? (prompt.isEmpty ? "Antigravity \(project)" : prompt)
-            let webUrl = httpPort.truthy ? "http://127.0.0.1:\(Py.str(httpPort))/c/\(sid)" : nil
+            let agent = nonEmpty(r["agent_name"]?.string)
+            let parentTitle = nonEmpty(r["parent_title"]?.string)
+            let subagentName = agent.map { agent in parentTitle.map { "\($0) · \(agent)" } ?? "Antigravity subagent · \(agent)" }
+            let fallback = cwd == nil ? "Untitled Antigravity session" : "Antigravity \(project)"
+            let name = title ?? subagentName ?? (prompt.isEmpty ? fallback : prompt)
+            let webUrl = hub?.browserURL(sessionId: sid)?.absoluteString
             let started = Epoch.parse(r["last_user_input_time"]).flatMap { $0 == 0 ? nil : $0 } ?? lastTs
             var row = BoardRow(
                 id: sid, pid: live ? appPid : nil, name: name, project: project, worktree: worktree,

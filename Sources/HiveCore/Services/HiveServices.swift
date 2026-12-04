@@ -26,7 +26,7 @@ public final class HiveServices: Sendable {
                 start: Bool = false) {
         self.paths = paths
         let replies = ReplySender(paths: paths)
-        let board = Board(paths: paths, processes: processes, pageVersion: 1, replies: replies)
+        let board = Board(paths: paths, processes: processes, pageVersion: 1, replies: replies, actions: actions)
         let usage = UsageCounter(paths: paths, antigravityProject: { board.antigravityProject($0) })
         let skills = SkillsReader(paths: paths)
         let jobs = SkillsJobs(paths: paths, onFinish: { skills.invalidate() })

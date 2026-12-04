@@ -271,6 +271,24 @@ final class FakeDevTools: DevToolsClient, @unchecked Sendable {
         #expect(launcher.runs == [Self.open(paths)] + Self.activateOnMac)
     }
 
+    @Test func windowsSwitchUsesTheHubAndMatchesTheFullConversationID() async throws {
+        let (_, _, devtools, opener) = try Self.setUp()
+        let hub = AntigravityHub(pid: 1, httpPort: 50001, httpsPort: 50002)
+        devtools.pages = [Self.page("http://127.0.0.1:50003/c/agy-run-0001", id: "unrelated"),
+                          Self.page("https://127.0.0.1:50002/c/agy-run-00012?tab=1", id: "hub")]
+        #expect(try await opener.switchConversation("agy-run-0001", hub: hub))
+        #expect(devtools.navigations.map(\.url) == ["https://127.0.0.1:50002/c/agy-run-0001"])
+        #expect(devtools.gets.last == "http://127.0.0.1:9333/json/activate/hub")
+    }
+
+    @Test func windowsSwitchWithoutDevToolsDoesNotClaimToOpenTheConversation() async throws {
+        let (_, launcher, devtools, opener) = try Self.setUp(port: false)
+        let hub = AntigravityHub(pid: 1, httpPort: 50001, httpsPort: 50002)
+        #expect(try await !opener.switchConversation("agy-run-0001", hub: hub))
+        #expect(launcher.runs.isEmpty && devtools.gets.isEmpty)
+        #expect(hub.browserURL(sessionId: "agy-run-0001")?.path == "/c/agy-run-0001")
+    }
+
     @Test func aPageAlreadyOnTheConversationIsOnlyBroughtForward() async throws {
         let (paths, launcher, devtools, opener) = try Self.setUp()
         devtools.pages = [Self.page("https://127.0.0.1:50002/c/agy-run-0001")]
@@ -333,6 +351,17 @@ final class FakeDevTools: DevToolsClient, @unchecked Sendable {
         #expect(actions.antigravity.map(\.sessionId) == ["agy-run-0001"])
         #expect(actions.antigravity.map(\.cwd) == ["/fixture/Projects/gemini app"])
         #expect(actions.opened.isEmpty, "never sent to Claude, although its hostId looks like an id")
+    }
+
+    @Test func browserUsesTheSelectedSessionsAddressFromTheBoard() async throws {
+        let board = try AntigravityContractTests.board()
+        await board.refresh()
+        let actions = RecordingActions()
+        let api = Self.api(board, actions: actions)
+        let (status, _) = await HiveAPITests.post(api, "/api/action",
+            #"{"sessionId":"agy-ask-0002","action":"browser","url":"https://example.com"}"#)
+        #expect(status == 200)
+        #expect(actions.browserURLs.map(\.absoluteString) == ["http://127.0.0.1:50001/c/agy-ask-0002"])
     }
 
     /// Replies are for Claude Code sessions: an Antigravity row, even an ended one, gets no reply box.

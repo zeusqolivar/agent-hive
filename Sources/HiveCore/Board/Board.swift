@@ -144,12 +144,17 @@ public actor Board {
     private var usageLookup: (@Sendable (String) -> JSON)?
 
     public init(paths: HivePaths, processes: ProcessSource, now: @escaping @Sendable () -> Date = Date.init,
-                pageVersion: Int = 0, replies: ReplyPolicy? = nil,
+                pageVersion: Int = 0, replies: ReplyPolicy? = nil, actions: ActionHandler? = nil,
                 pidAlive: @escaping @Sendable (Int32) -> Bool = SessionReader.pidAlive) {
         builder = BoardBuilder(paths: paths, processes: processes, now: now, pidAlive: pidAlive)
         self.pageVersion = pageVersion
         self.replies = replies
-        if replies != nil { capabilities = ["reply": true] }
+        var caps = JSONObject(["reply": .bool(replies != nil)])
+        if let actions {
+            caps["resumeInTerminal"] = .bool(actions.canResumeInTerminal)
+            caps["openClaudeDesktop"] = .bool(actions.canOpenClaudeDesktop)
+        }
+        capabilities = .object(caps)
         #if os(Windows)
         // Windows has no uname(2); the machine name is what the Mac code reads there.
         host = ProcessInfo.processInfo.environment["COMPUTERNAME"] ?? "PC"

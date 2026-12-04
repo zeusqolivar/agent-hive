@@ -507,7 +507,12 @@ function route(){
   const [, view, id] = location.hash.match(/^#\/(\w+)(?:\/([\w-]+))?/) || [];
   ui.view = VIEWS.includes(view) ? view : "agents";
   if(ui.view === "classroom"){ ui.roomSel = id || null; Room.select(ui.roomSel); if(id) ui.sel = id; }
-  if(ui.view === "terminal") ui.termSel = id || ui.termSel || null;
+  if(ui.view === "terminal"){
+    const next = id || ui.termSel || null;
+    if(next !== ui.termSel){ ui.term = null; ui.termError = ""; }
+    ui.termSel = next;
+    renderTerm();
+  }
   if(ui.view !== "classroom" && typeof RoomEditor === "object" && RoomEditor.isOpen()) RoomEditor.close();
   Room.setActive(ui.view === "classroom");
   if(ui.view === "classroom" && typeof loadRoom === "function") loadRoom();
@@ -566,7 +571,7 @@ function renderList(){
   }
 }
 function rowHtml(s){
-  const where = [s.project, s.branch ? "on " + s.branch : "", s.worktree ? "(worktree)" : ""].filter(Boolean).join(" ");
+  const where = [s.provider === "google" && !s.cwd ? "" : s.project, s.branch ? "on " + s.branch : "", s.worktree ? "(worktree)" : ""].filter(Boolean).join(" ");
   const tags = [];
   if(s.provider === "google") tags.push(`<span class="tag">Google</span>`);
   if(s.subagents.running) tags.push(`<span class="tag">${s.subagents.running} subagent${s.subagents.running>1?"s":""}</span>`);
@@ -626,20 +631,26 @@ function renderDetail(){
     return;
   }
   const acts = [];
-  if(d.live && (d.provider === "google" || d.entry === "antigravity")){
-    acts.push(`<button class="btn main" data-act="open">Open in Antigravity</button>`);
-    if(d.webUrl) acts.push(`<a class="btn" href="${esc(d.webUrl)}" target="_blank" rel="noopener noreferrer">Open in browser</a>`);
+  const caps = ui.board?.capabilities || {};
+  const isAntigravity = d.provider === "google" || d.entry === "antigravity";
+  if(isAntigravity){
+    if(d.live || d.webUrl) acts.push(`<button class="btn main" data-act="open">Open in Antigravity</button>`);
+    if(d.webUrl) acts.push(`<button class="btn" data-act="browser">Open in browser</button>`);
+  } else if(d.provider === "hermes" && caps.resumeInTerminal){
+    acts.push(`<button class="btn main" data-act="open">Resume in terminal</button>`);
+  } else if(!d.provider){
+    if(d.live && d.hostId && caps.openClaudeDesktop !== false) acts.push(`<button class="btn main" data-act="open">Open in Claude</button>`);
+    else if(caps.resumeInTerminal) acts.push(`<button class="btn main" data-act="open">Resume in Claude Code</button>`);
   }
-  else if(d.live && d.hostId) acts.push(`<button class="btn main" data-act="open">Open in Claude</button>`);
   if(d.live) acts.push(`<a class="btn" href="#/terminal/${esc(d.id)}">Watch terminal</a>`);
   // Only an app that can send replies (capabilities.reply) offers a reply box; otherwise nothing new shows.
   const canReply = ui.board?.capabilities?.reply && d.canReply;
   // A running Claude session can't take a reply from outside, so offer to copy the answer and open it there.
-  const canCopyAnswer = !canReply && d.live && d.hostId && d.provider !== "google";
+  const canCopyAnswer = !canReply && d.live && d.hostId && !d.provider && caps.openClaudeDesktop !== false;
   if(d.cwd) acts.push(`<button class="btn" data-act="reveal">Show folder</button>`);
-  if(!d.hostId && d.resumeCommand) acts.push(`<button class="btn ${d.live ? "" : "main"}" data-copy="${esc(d.resumeCommand)}">Copy resume command</button>`);
+  if(!caps.resumeInTerminal && !d.hostId && d.resumeCommand) acts.push(`<button class="btn ${d.live ? "" : "main"}" data-copy="${esc(d.resumeCommand)}">Copy resume command</button>`);
   for(const p of d.prs.slice(-3).reverse()) acts.push(`<a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">PR #${esc(p.number)}</a>`);
-  const where = [d.project, d.branch ? "on " + d.branch : "", d.worktree ? "in worktree " + d.worktree : ""].filter(Boolean).join(" ");
+  const where = [d.provider === "google" && !d.cwd ? "" : d.project, d.branch ? "on " + d.branch : "", d.worktree ? "in worktree " + d.worktree : ""].filter(Boolean).join(" ");
 
   const left = [];
   if(d.planItems.length && d.plan){
@@ -675,7 +686,7 @@ function renderDetail(){
 
   const side = [`<section><h2>About this session</h2><dl>${facts.join("")}</dl></section>`];
   if(d.processes?.commands?.length){
-    side.push(`<section><h2>Commands running <span class="n">${d.processes.commands.length}</span></h2>${d.processes.commands.map(p =>
+    side.push(`<section><h2>${isAntigravity ? "Antigravity app processes" : "Commands running"} <span class="n">${d.processes.commands.length}</span></h2>${d.processes.commands.map(p =>
       `<div class="proc"><code>${esc(p.cmd)}</code><small>${dur(p.uptime)}, ${p.cpu}% CPU</small></div>`).join("")}</section>`);
   }
   if(d.prs.length){
@@ -689,7 +700,7 @@ function renderDetail(){
       <div class="who">${HEX(d.group)}<span>${esc(d.name)}</span><span class="where">${esc(where)}</span></div>
       <h1>${esc(d.headline)}</h1>
       <div class="since" data-sincetext>${esc(sinceText(d))}</div>
-      <div class="acts">${acts.join("")}</div>
+      <div class="acts" data-session="${esc(d.id)}">${acts.join("")}</div>
       ${canReply ? `<form class="reply" data-reply="${esc(d.id)}"><label class="sr" for="${el.id}-reply">Reply to ${esc(d.name)}</label><textarea id="${el.id}-reply" name="reply" rows="2" placeholder="Reply to ${esc(d.name)}">${esc(ui.replies[d.id] || "")}</textarea><button class="btn main" type="submit">Send</button></form>` : ""}
       ${canCopyAnswer ? `<form class="reply" data-reply="${esc(d.id)}" data-mode="copy"><label class="sr" for="${el.id}-reply">Answer ${esc(d.name)}</label><textarea id="${el.id}-reply" name="reply" rows="2" placeholder="Type your answer here">${esc(ui.replies[d.id] || "")}</textarea><button class="btn main" type="submit">Copy &amp; open in Claude</button></form>
         <p class="replynote">This session is running in Claude, so your answer is copied and the session opens there. Paste it with \u2318V and press Return.</p>` : ""}
@@ -777,7 +788,7 @@ const onDetailClick = async e => {
     return;
   }
   const a = e.target.closest("[data-act]");
-  if(a) return act(a.dataset.act);
+  if(a) return act(a.dataset.act, a.closest("[data-session]").dataset.session);
   const c = e.target.closest("[data-copy]");
   if(c){
     try { if(!(await copyText(c.dataset.copy))) throw new Error(); toast("Copied the resume command."); }
@@ -1011,7 +1022,12 @@ function renderTermList(){
 }
 function renderTerm(){
   const d = ui.term, main = $("#termMain");
-  if(!d){ setIf(main, "termMain", `<div class="empty" style="color:inherit">Pick a session to watch.</div>`); ui.termBuilt = false; return; }
+  if(!d){
+    const message = ui.termError || (ui.termSel ? "Loading this session’s transcript…" : "Pick a session to watch.");
+    setIf(main, "termMain", `<div class="empty" style="color:inherit">${esc(message)}</div>`);
+    ui.termBuilt = false;
+    return;
+  }
   if(!ui.termBuilt){
     main.innerHTML = `<div class="tbar"><b id="tname"></b>${TERM_FILTERS.map(([k,l]) => `<label class="toggle"><input type="checkbox" data-tf="${k}" ${ui.termShow[k] ? "checked" : ""}> ${l}</label>`).join("")}<label class="toggle"><input type="checkbox" id="tfollow" ${ui.termFollow ? "checked" : ""}> Follow</label></div><div id="term" aria-live="off"></div><div class="tbox" id="tbox"></div>`;
     ui.termBuilt = true; ui.sigs.term = null; ui.sigs.tbox = null;
@@ -1030,7 +1046,7 @@ function renderTerm(){
   const term = $("#term");
   if(setIf(term, "term", out.join("") || "Nothing recorded yet.") && ui.termFollow) term.scrollTop = term.scrollHeight;
   const box = [];
-  if(d.commands.length) box.push(`<b>Running now</b>\n` + d.commands.map(c => esc(`${c.cmd}  (${dur(c.uptime)}, ${c.cpu}% CPU)`)).join("\n"));
+  if(d.commands.length) box.push(`<b>${ui.board?.sessions?.find(session => session.id === ui.termSel)?.provider === "google" ? "Antigravity app processes" : "Running now"}</b>\n` + d.commands.map(c => esc(`${c.cmd}  (${dur(c.uptime)}, ${c.cpu}% CPU)`)).join("\n"));
   for(const t of d.tasks) box.push(`<b>Background output ${esc(t.id)}, updated ${esc(ago(t.mtime))}</b>\n${esc(t.tail)}`);
   const tb = $("#tbox"); tb.style.display = box.length ? "block" : "none";
   setIf(tb, "tbox", box.join("\n\n"));
@@ -1225,8 +1241,14 @@ async function refresh(force){
         const want = ui.termSel;
         try {
           const d = await api("/api/session/" + encodeURIComponent(want) + "/live");
-          if(ui.termSel === want){ ui.term = d; renderTerm(); }
-        } catch(err){ if(err.status === 404){ ui.term = null; renderTerm(); } }
+          if(ui.view === "terminal" && ui.termSel === want){ ui.term = d; ui.termError = ""; renderTerm(); }
+        } catch(err){
+          if(ui.view === "terminal" && ui.termSel === want){
+            ui.term = null;
+            ui.termError = err.status === 404 ? "This session’s transcript is unavailable." : "Couldn't load the transcript.";
+            renderTerm();
+          }
+        }
       }
     } else if(ui.view === "skills"){
       renderSkills(await api("/api/skills"));

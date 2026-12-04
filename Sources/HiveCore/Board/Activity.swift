@@ -7,9 +7,11 @@ struct BoardViews {
     let state: BoardState
 
     func sessionDetail(_ id: String, usage: (@Sendable (String) -> JSON)?) -> JSON? {
-        guard let row = state.row(id), let url = builder.locator.find(id) else { return nil }
-        let tail = builder.transcripts.read(url)
-        let subs = builder.subagents.list(transcript: url)
+        guard let row = state.row(id) else { return nil }
+        let url = builder.locator.find(id)
+        guard url != nil || row.provider == "google" || row.provider == "hermes" else { return nil }
+        let tail = url.flatMap { builder.transcripts.read($0) }
+        let subs = (url.map { builder.subagents.list(transcript: $0) } ?? [])
             .stableSorted { a, b in
                 let ka = (a.state == "running" ? 0 : 1, -a.lastTs), kb = (b.state == "running" ? 0 : 1, -b.lastTs)
                 return ka < kb
@@ -35,6 +37,7 @@ struct BoardViews {
         o["shortCwd"] = JSON(builder.naming.shortPath(row.cwd))
         o["resumeCommand"] = row.cwd.flatMap { cwd -> String? in
             if cwd.isEmpty { return nil }
+            if row.provider == "hermes" { return nil }
             if row.provider == "google" { return "open -a Antigravity \(Shell.quote(cwd))" }
             return "cd \(Shell.quote(cwd)) && claude --resume \(id)"
         }.map(JSON.string) ?? .null
@@ -57,11 +60,16 @@ struct BoardViews {
     }
 
     func live(_ id: String) -> JSON? {
-        guard let row = state.row(id), let url = builder.locator.find(id) else { return nil }
-        var items = builder.liveFeed.items(transcript: url, sub: nil)
-        for agent in builder.subagents.list(transcript: url) where agent.state == "running" {
-            items += builder.liveFeed.items(transcript: URL(filePath: agent.path),
-                                            sub: agent.description.isEmpty ? agent.type : agent.description)
+        guard let row = state.row(id) else { return nil }
+        let url = builder.locator.find(id)
+        guard url != nil || row.provider == "google" else { return nil }
+        var items: [LiveItem] = []
+        if let url {
+            items = builder.liveFeed.items(transcript: url, sub: nil)
+            for agent in builder.subagents.list(transcript: url) where agent.state == "running" {
+                items += builder.liveFeed.items(transcript: URL(filePath: agent.path),
+                                                sub: agent.description.isEmpty ? agent.type : agent.description)
+            }
         }
         items = items.stableSorted { ($0.t ?? 0) < ($1.t ?? 0) }
         let tree = row.pid.map {

@@ -8,17 +8,17 @@ public protocol ActionHandler: Sendable {
     func reveal(folder: URL) -> Bool
     /// Brings Antigravity forward on a conversation (`AntigravityOpener`).
     func openAntigravity(sessionId: String, cwd: String?) async -> (ok: Bool, message: String)
-    /// Opens a session in a terminal instead of the Claude app: `claude --resume <id>` in its folder. The
-    /// default says no, which is what the Mac app wants.
-    func openInTerminal(sessionId: String, cwd: String?) -> Bool
+    func openInBrowser(_ url: URL) -> Bool
+    var canResumeInTerminal: Bool { get }
+    var canOpenClaudeDesktop: Bool { get }
+    func openInTerminal(sessionId: String, cwd: String?, provider: String?) -> Bool
 }
 
 extension ActionHandler {
-    /// Opens a session in a terminal instead of the Claude app: `claude --resume <id>` in its folder.
-    ///
-    /// Only the Windows shell implements this. The Mac app opens the desktop app through `claude://`, so the
-    /// default keeps its behaviour exactly as it was.
-    func openInTerminal(sessionId: String, cwd: String?) -> Bool { false }
+    public func openInBrowser(_ url: URL) -> Bool { false }
+    public var canResumeInTerminal: Bool { false }
+    public var canOpenClaudeDesktop: Bool { true }
+    public func openInTerminal(sessionId: String, cwd: String?, provider: String?) -> Bool { false }
 }
 
 /// Sends a reply to a session. Set when the app supports replies.
@@ -203,25 +203,32 @@ public struct HiveAPI: Sendable {
                 return Self.error(500, "Couldn't open the folder.")
             }
             return Self.reply(200, ["ok": true, "message": "Opened the folder in Finder."])
-        case "open":
-            if row.provider == "hermes" {
-                return Self.error(501, "Hermes sessions can't be opened from Agent Hive yet.")
+        case "browser":
+            guard row.provider == "google", let address = row.webUrl, let url = URL(string: address) else {
+                return Self.error(409, "This session’s browser address is unavailable.")
             }
+            guard actions.openInBrowser(url) else { return Self.error(500, "Couldn't open your browser.") }
+            return Self.reply(200, ["ok": true, "message": "Opened the Antigravity session in your browser."])
+        case "open":
             if row.provider == "google" || row.entry == "antigravity" {
                 let r = await actions.openAntigravity(sessionId: sid, cwd: row.cwd)
                 return Self.reply(200, ["ok": .bool(r.ok), "message": .string(r.message), "url": JSON(row.webUrl)])
             }
-            if let host = row.hostId, Patterns.isID(host), actions.open(hostSessionId: host) {
+            guard row.provider == nil || row.provider == "hermes" else {
+                return Self.error(409, "This provider’s sessions can’t be opened from Agent Hive.")
+            }
+            let host = row.hostId.flatMap { Patterns.isID($0) ? $0 : nil }
+            if row.provider == nil, let host, actions.open(hostSessionId: host) {
                 return Self.reply(200, ["ok": true, "message": "Opened in Claude."])
             }
-            // On Windows the Claude app has no `claude://` handler (docs/windows/phase-0-findings.md), so a
-            // session is continued in a terminal instead: same session, same folder, one command.
-            if actions.openInTerminal(sessionId: sid, cwd: row.cwd) {
-                return Self.reply(200, ["ok": true, "message": "Continued in a terminal."])
+            if actions.canResumeInTerminal {
+                guard actions.openInTerminal(sessionId: sid, cwd: row.cwd, provider: row.provider) else {
+                    return Self.error(500, "Couldn't launch \(row.provider == "hermes" ? "Hermes" : "Claude Code") in a terminal.")
+                }
+                return Self.reply(200, ["ok": true, "message": "Started the selected session in a terminal."])
             }
-            if row.hostId == nil || !Patterns.isID(row.hostId ?? "") {
-                return Self.error(409, "This session isn't running in the Claude app.")
-            }
+            if row.provider == "hermes" { return Self.error(409, "Hermes resume is unavailable here.") }
+            if host == nil { return Self.error(409, "This session isn't running in the Claude app.") }
             return Self.error(500, "Couldn't open Claude.")
         default:
             return Self.error(400, "Unknown action.")
